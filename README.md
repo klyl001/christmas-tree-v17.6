@@ -18,6 +18,11 @@ GitHub Pages 部署后访问：`https://<你的用户名>.github.io/christmas-tr
 2. 点「开启手势控制」→ 允许摄像头
 3. 首次加载约 27MB（wasm + 模型已随仓库自托管），建议连 Wi-Fi
 
+## 常见问题
+
+- **模型加载失败**：页面会先尝试 GPU 代理，手机浏览器不支持 WebGL2 时自动回退 CPU；若仍失败，多为内置 WebView（微信/QQ/部分 App 内嵌）限制了 WebGL 或 WASM，请改用系统浏览器（Safari / Chrome）打开。
+- 报错文案里的 `[Error名]` 可用于定位：`FetchError`/网络类多为连接不稳定，重试或换 Wi-Fi；`WebGL`/`GL` 类为显卡/上下文不支持，已自动走 CPU；`WebAssembly` 类为 wasm 实例化失败。
+
 ## 目录
 
 ```

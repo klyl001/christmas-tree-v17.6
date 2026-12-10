@@ -442,18 +442,34 @@
       return 'other';
     }
 
-    async function initHandLandmarker() {
-      statusEl.textContent = '正在加载手势模型…';
+    async function createLandmarker(delegate) {
       const vision = await FilesetResolver.forVisionTasks("./vendor/wasm");
-      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+      return HandLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: "./vendor/hand_landmarker.task",
-          delegate: "GPU"
+          delegate: delegate
         },
         runningMode: "VIDEO",
         numHands: 1
       });
-      statusEl.textContent = '模型就绪，点击按钮开启摄像头';
+    }
+
+    async function initHandLandmarker() {
+      statusEl.textContent = '正在加载手势模型…';
+      let lastErr = null;
+      // 手机浏览器/内置 WebView 若不支持 WebGL2，GPU 代理会初始化失败，自动回退 CPU
+      for (const delegate of ["GPU", "CPU"]) {
+        try {
+          if (delegate === "CPU") statusEl.textContent = '当前环境不支持 GPU，改用 CPU 模式…';
+          handLandmarker = await createLandmarker(delegate);
+          statusEl.textContent = '模型就绪，点击按钮开启摄像头';
+          return;
+        } catch (err) {
+          lastErr = err;
+          console.warn(`手势模型 ${delegate} 代理初始化失败：`, err);
+        }
+      }
+      throw lastErr;
     }
 
     async function startCamera() {
@@ -754,7 +770,9 @@
         await startCamera();
       } catch (err) {
         startBtn.classList.remove('hidden');
-        statusEl.textContent = '模型加载失败：' + err.message + '，可再次点击重试';
+        const detail = (err && err.message) ? err.message : String(err);
+        const name = (err && err.name) ? `[${err.name}] ` : '';
+        statusEl.textContent = '模型加载失败：' + name + detail + '，可再次点击重试';
         console.error(err);
         initPromise = null;
       }
