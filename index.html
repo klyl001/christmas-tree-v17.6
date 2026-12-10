@@ -90,19 +90,75 @@
     }
     #start-btn:hover { transform: translate(-50%, -50%) scale(1.05); }
     #start-btn.hidden { display: none; }
+    /* ===== 相册图片 ===== */
+    #photo-bar {
+      position: absolute;
+      right: 16px;
+      bottom: 16px;
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      max-width: 62vw;
+    }
+    #photo-add-btn {
+      padding: 9px 18px;
+      font-size: 14px;
+      background: linear-gradient(135deg, #1a7a3a, #0d4a22);
+      color: #fff;
+      border: none;
+      border-radius: 24px;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+    }
+    #photo-strip {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .thumb {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px solid rgba(255,255,255,0.35);
+      background: #222;
+    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb-del {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: rgba(0,0,0,0.65);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 18px;
+      padding: 0;
+    }
     @media (max-width: 600px) {
       #text-overlay { left: 18px; top: 11%; font-size: 30px; letter-spacing: 4px; }
       #hint { left: 16px; bottom: 16px; font-size: 12.5px; line-height: 1.6; max-width: 64vw; }
       #cam-wrap { right: 12px; top: 12px; width: 148px; height: 111px; }
       #status { right: 12px; top: 132px; font-size: 12px; max-width: 152px; }
       #start-btn { padding: 14px 30px; font-size: 17px; }
+      #photo-bar { right: 12px; bottom: 12px; max-width: 58vw; }
+      .thumb { width: 44px; height: 44px; }
+      #photo-add-btn { padding: 8px 14px; font-size: 13px; }
     }
   </style>
 </head>
 <body>
   <div id="text-overlay">小猪出品</div>
   <div id="hint">
-    🖐️ 张开手掌 → 粒子散开成星云，左右移动控制旋转<br>
+    🖐️ 张开手掌 → 星云散开，照片浮现<br>
     ✊ 握拳 → 粒子重新聚集成圣诞树<br>
     （需允许摄像头权限）
   </div>
@@ -112,6 +168,12 @@
   </div>
   <div id="status">等待启动摄像头…</div>
   <button id="start-btn">开启手势控制</button>
+
+  <input type="file" id="photo-input" accept="image/*" multiple hidden>
+  <div id="photo-bar">
+    <div id="photo-strip"></div>
+    <button id="photo-add-btn">＋ 添加图片</button>
+  </div>
   <canvas id="main"></canvas>
 
   <script type="module">
@@ -127,6 +189,9 @@
     const camCtx = camCanvas.getContext('2d');
     const statusEl = document.getElementById('status');
     const startBtn = document.getElementById('start-btn');
+    const photoInput = document.getElementById('photo-input');
+    const photoAddBtn = document.getElementById('photo-add-btn');
+    const photoStrip = document.getElementById('photo-strip');
 
     let WIDTH, HEIGHT;
     function resize() {
@@ -473,6 +538,159 @@
       requestAnimationFrame(detectLoop);
     }
 
+    // ================== 相册图片（张开手掌 · 星云态时浮现） ==================
+    let photos = [];
+    let idb = null;
+
+    // ---- IndexedDB 持久化（不可用时仅保留在本次会话内存） ----
+    const DB_NAME = 'xmas-photos-v1', STORE = 'photos';
+    function openIdb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    function idbPut(rec) {
+      return new Promise((resolve, reject) => {
+        if (!idb) return resolve();
+        const tx = idb.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put(rec);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+    function idbDel(id) {
+      return new Promise((resolve, reject) => {
+        if (!idb) return resolve();
+        const tx = idb.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).delete(id);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+    function idbAll() {
+      return new Promise((resolve, reject) => {
+        if (!idb) return resolve([]);
+        const tx = idb.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    function assignAnchor(ph) {
+      const i = Math.max(0, photos.indexOf(ph));
+      const n = Math.max(1, photos.length);
+      const ang = (i / n) * Math.PI * 2 + 0.4;
+      const r = 6.0 + Math.random() * 2.6;
+      ph.anchor = {
+        x: Math.cos(ang) * r,
+        y: 2.6 + Math.random() * 6.5,
+        z: Math.sin(ang) * r
+      };
+    }
+
+    async function addPhoto(rec, persist = true) {
+      const url = URL.createObjectURL(rec.blob);
+      const img = new Image();
+      const ph = { id: rec.id, blob: rec.blob, url, img, loaded: false, broken: false, anchor: null };
+      img.onload = () => { ph.loaded = true; assignAnchor(ph); };
+      img.onerror = () => { ph.broken = true; };
+      img.src = url;
+      photos.push(ph);
+      renderStrip();
+      if (persist) {
+        try { await idbPut({ id: ph.id, blob: ph.blob, type: rec.type || '' }); }
+        catch (e) { console.warn('照片持久化失败：', e); }
+      }
+    }
+
+    async function removePhoto(id) {
+      const idx = photos.findIndex(p => p.id === id);
+      if (idx < 0) return;
+      const ph = photos[idx];
+      URL.revokeObjectURL(ph.url);
+      photos.splice(idx, 1);
+      renderStrip();
+      try { await idbDel(id); }
+      catch (e) { console.warn('删除照片失败：', e); }
+    }
+
+    function renderStrip() {
+      photoStrip.innerHTML = '';
+      for (const ph of photos) {
+        const el = document.createElement('div');
+        el.className = 'thumb';
+        const img = document.createElement('img');
+        img.src = ph.url;
+        img.alt = '照片';
+        const del = document.createElement('button');
+        del.className = 'thumb-del';
+        del.type = 'button';
+        del.textContent = '×';
+        del.title = '删除';
+        del.addEventListener('click', (e) => { e.stopPropagation(); removePhoto(ph.id); });
+        el.append(img, del);
+        photoStrip.appendChild(el);
+      }
+    }
+
+    photoAddBtn.addEventListener('click', () => photoInput.click());
+    photoInput.addEventListener('change', async () => {
+      const files = Array.from(photoInput.files || []);
+      for (const f of files) {
+        if (!f.type || !f.type.startsWith('image/')) continue;
+        const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        await addPhoto({ id, blob: f, type: f.type });
+      }
+      photoInput.value = '';
+    });
+
+    function roundRectPath(c, x, y, w, h, r) {
+      c.beginPath();
+      c.moveTo(x + r, y);
+      c.arcTo(x + w, y, x + w, y + h, r);
+      c.arcTo(x + w, y + h, x, y + h, r);
+      c.arcTo(x, y + h, x, y, r);
+      c.arcTo(x, y, x + w, y, r);
+      c.closePath();
+    }
+
+    function drawPhotos(openAmt, now) {
+      if (openAmt <= 0.02) return;
+      const alpha = Math.min(1, openAmt);
+      photos.forEach((ph, i) => {
+        if (!ph.loaded || ph.broken || !ph.anchor) return;
+        const bob = Math.sin(now / 1300 + i * 1.7) * 0.25;
+        const proj = projectPoint(ph.anchor.x, ph.anchor.y + bob, ph.anchor.z, angle);
+        if (!proj) return;
+        const f = (HEIGHT * 0.63) / proj.depth;
+        let sw = 1.15 * f * 2;
+        const aspect = ph.img.naturalHeight / ph.img.naturalWidth || 1;
+        let sh = sw * aspect;
+        const maxW = Math.min(WIDTH * 0.34, 260);
+        const maxH = Math.min(HEIGHT * 0.34, 260);
+        if (sw > maxW) { sh *= maxW / sw; sw = maxW; }
+        if (sh > maxH) { sw *= maxH / sh; sh = maxH; }
+        const sx = proj.sx, sy = proj.sy;
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.96;
+        ctx.shadowColor = 'rgba(0,0,0,0.55)';
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = '#fff';
+        roundRectPath(ctx, sx - sw / 2 - 6, sy - sh / 2 - 6, sw + 12, sh + 12, 10);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.drawImage(ph.img, sx - sw / 2, sy - sh / 2, sw, sh);
+        ctx.restore();
+      });
+    }
+
     // ================== 主渲染循环 ==================
     function frame(now) {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -517,6 +735,7 @@
       }
 
       drawSnow2d(snow2d);
+      drawPhotos(1 - formFactor, now);
       requestAnimationFrame(frame);
     }
 
@@ -544,6 +763,11 @@
       console.error('模型预热失败：', err);
       initPromise = null;
     });
+
+    // 恢复上次保存的照片（本地浏览器存储，不上传服务器）
+    openIdb().then(db => { idb = db; return idbAll(); }).then(recs => {
+      for (const r of recs) addPhoto(r, false);
+    }).catch(err => { console.warn('本地照片库不可用，照片仅本次会话生效：', err); });
 
     requestAnimationFrame(frame);
   </script>
