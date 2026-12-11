@@ -482,12 +482,12 @@
       return d / size < 0.35;
     }
 
-    // 资源源：CDN 优先（香港边缘，国内相对快），本地 GitHub Pages 兜底
+    // 资源源：CDN 优先（cdn.jsdelivr.net 国内可达），本地 GitHub Pages 兜底
     const ASSET_SOURCES = [
       {
         name: 'CDN',
-        wasmDir: 'https://fastly.jsdelivr.net/gh/klyl001/christmas-tree-v17.6@main/vendor/wasm',
-        modelUrl: 'https://fastly.jsdelivr.net/gh/klyl001/christmas-tree-v17.6@main/vendor/hand_landmarker.task'
+        wasmDir: 'https://cdn.jsdelivr.net/gh/klyl001/christmas-tree-v17.6@main/vendor/wasm',
+        modelUrl: 'https://cdn.jsdelivr.net/gh/klyl001/christmas-tree-v17.6@main/vendor/hand_landmarker.task'
       },
       {
         name: '本地',
