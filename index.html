@@ -442,33 +442,43 @@
       return 'other';
     }
 
-    // 已下载的模型缓冲（Uint8Array），CPU/GPU 重试时复用，避免重复下载
+    // 资源源：CDN 优先（香港边缘，国内相对快），本地 GitHub Pages 兜底
+    const ASSET_SOURCES = [
+      {
+        name: 'CDN',
+        wasmDir: 'https://fastly.jsdelivr.net/gh/klyl001/christmas-tree-v17.6@main/vendor/wasm',
+        modelUrl: 'https://fastly.jsdelivr.net/gh/klyl001/christmas-tree-v17.6@main/vendor/hand_landmarker.task'
+      },
+      {
+        name: '本地',
+        wasmDir: './vendor/wasm',
+        modelUrl: './vendor/hand_landmarker.task'
+      }
+    ];
+
+    // 已下载的模型缓冲（Uint8Array），成功后复用，避免重复下载
     let modelBuffer = null;
-    async function fetchModelBuffer() {
+    async function fetchModelBuffer(modelUrl) {
       if (modelBuffer) return modelBuffer;
-      const resp = await fetch("./vendor/hand_landmarker.task");
-      if (!resp.ok) throw new Error(`模型文件 HTTP ${resp.status}`);
-      const ab = await resp.arrayBuffer();
-      modelBuffer = new Uint8Array(ab);
+      const resp = await fetch(modelUrl);
+      if (!resp.ok) throw new Error(`模型 HTTP ${resp.status}`);
+      modelBuffer = new Uint8Array(await resp.arrayBuffer());
       return modelBuffer;
     }
 
     // phase: runtime(加载 wasm 运行时) → model-download(下载模型) → model-compile(编译初始化)
-    async function createLandmarker(delegate, phase) {
+    async function createLandmarker(delegate, phase, source) {
       phase.value = 'runtime';
-      statusEl.textContent = '正在加载推理运行时(wasm)…';
-      const vision = await FilesetResolver.forVisionTasks("./vendor/wasm");
+      statusEl.textContent = `[${source.name}] 正在加载推理运行时…`;
+      const vision = await FilesetResolver.forVisionTasks(source.wasmDir);
       phase.value = 'model-download';
-      statusEl.textContent = '正在下载手势模型…';
-      const buffer = await fetchModelBuffer();
+      statusEl.textContent = `[${source.name}] 正在下载手势模型…`;
+      const buffer = await fetchModelBuffer(source.modelUrl);
       phase.value = 'model-compile';
-      statusEl.textContent = '正在初始化识别模型…';
+      statusEl.textContent = `[${source.name}] 正在初始化识别模型…`;
       return HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetBuffer: buffer,
-          delegate: delegate
-        },
-        runningMode: "VIDEO",
+        baseOptions: { modelAssetBuffer: buffer, delegate: delegate },
+        runningMode: 'VIDEO',
         numHands: 1
       });
     }
@@ -483,7 +493,7 @@
       return String(err);
     }
 
-    // 初始化超时兜底：手机网络/wasm 卡住时不至于一直挂起；labelFn 取当前阶段
+    // 初始化超时兜底；labelFn 取当前源与阶段
     async function withTimeout(p, ms, labelFn) {
       let timer;
       const timeout = new Promise((_, reject) => {
@@ -495,22 +505,23 @@
 
     async function initHandLandmarker() {
       statusEl.textContent = '正在加载手势模型…';
-      const order = IS_SAFARI_IOS ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
+      const delegateOrder = IS_SAFARI_IOS ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
       const errs = [];
-      for (const delegate of order) {
-        const phase = { value: '' };
-        try {
-          if (delegate === 'CPU') statusEl.textContent = '改用 CPU 推理模式，稍候…';
-          handLandmarker = await withTimeout(
-            createLandmarker(delegate, phase),
-            25000,
-            () => `${delegate}[${phase.value}] 初始化`
-          );
-          statusEl.textContent = '模型就绪，点击按钮开启摄像头';
-          return;
-        } catch (err) {
-          errs.push(`${delegate}[${phase.value}]：${errText(err)}`);
-          console.warn(`手势模型 ${delegate} 代理初始化失败：`, err);
+      for (const source of ASSET_SOURCES) {
+        for (const delegate of delegateOrder) {
+          const phase = { value: '' };
+          try {
+            handLandmarker = await withTimeout(
+              createLandmarker(delegate, phase, source),
+              30000,
+              () => `${source.name}/${delegate}[${phase.value}]`
+            );
+            statusEl.textContent = '模型就绪，点击按钮开启摄像头';
+            return;
+          } catch (err) {
+            errs.push(`${source.name}/${delegate}[${phase.value}]：${errText(err)}`);
+            console.warn(`手势模型 ${source.name} ${delegate} 初始化失败：`, err);
+          }
         }
       }
       throw new Error('模型初始化失败（' + errs.join('；') + '）');
