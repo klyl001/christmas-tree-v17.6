@@ -454,22 +454,42 @@
       });
     }
 
+    // iOS Safari 的 GPU 代理兼容性差，优先走 CPU；其余浏览器先 GPU 再回退 CPU
+    const IS_SAFARI_IOS = /Safari/.test(navigator.userAgent)
+      && !/Chrome|CriOS|EdgiOS|FxiOS|OPiOS|wv/.test(navigator.userAgent);
+
+    function errText(err) {
+      if (!err) return '未知错误';
+      if (err.message) return (err.name ? `[${err.name}] ` : '') + err.message;
+      return String(err);
+    }
+
+    // 初始化超时兜底：手机网络/wasm 卡住时不至于一直挂起
+    async function withTimeout(p, ms, label) {
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} 超过 ${Math.round(ms / 1000)}s 未完成`)), ms);
+      });
+      try { return await Promise.race([p, timeout]); }
+      finally { clearTimeout(timer); }
+    }
+
     async function initHandLandmarker() {
       statusEl.textContent = '正在加载手势模型…';
-      let lastErr = null;
-      // 手机浏览器/内置 WebView 若不支持 WebGL2，GPU 代理会初始化失败，自动回退 CPU
-      for (const delegate of ["GPU", "CPU"]) {
+      const order = IS_SAFARI_IOS ? ['CPU', 'GPU'] : ['GPU', 'CPU'];
+      const errs = [];
+      for (const delegate of order) {
         try {
-          if (delegate === "CPU") statusEl.textContent = '当前环境不支持 GPU，改用 CPU 模式…';
-          handLandmarker = await createLandmarker(delegate);
+          if (delegate === 'CPU') statusEl.textContent = '改用 CPU 推理模式，稍候…';
+          handLandmarker = await withTimeout(createLandmarker(delegate), 20000, `${delegate} 模型初始化`);
           statusEl.textContent = '模型就绪，点击按钮开启摄像头';
           return;
         } catch (err) {
-          lastErr = err;
+          errs.push(`${delegate}：${errText(err)}`);
           console.warn(`手势模型 ${delegate} 代理初始化失败：`, err);
         }
       }
-      throw lastErr;
+      throw new Error('模型初始化失败（' + errs.join('；') + '）');
     }
 
     async function startCamera() {
@@ -770,15 +790,14 @@
         await startCamera();
       } catch (err) {
         startBtn.classList.remove('hidden');
-        const detail = (err && err.message) ? err.message : String(err);
-        const name = (err && err.name) ? `[${err.name}] ` : '';
-        statusEl.textContent = '模型加载失败：' + name + detail + '，可再次点击重试';
+        statusEl.textContent = '模型加载失败：' + errText(err) + '，可再次点击重试';
         console.error(err);
         initPromise = null;
       }
     });
     ensureLandmarker().catch(err => {
       console.error('模型预热失败：', err);
+      statusEl.textContent = '模型加载失败：' + errText(err) + '，可点击按钮重试';
       initPromise = null;
     });
 
