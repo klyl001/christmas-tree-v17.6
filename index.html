@@ -143,6 +143,31 @@
       line-height: 18px;
       padding: 0;
     }
+    /* ===== 照片查看器（捏合手势唤起） ===== */
+    #viewer {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: rgba(0,0,0,0.82);
+      z-index: 35;
+      padding: 24px;
+    }
+    #viewer img {
+      max-width: 88vw;
+      max-height: 76vh;
+      object-fit: contain;
+      border-radius: 14px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.6);
+    }
+    #viewer-count {
+      color: rgba(255,255,255,0.85);
+      font-size: 15px;
+      letter-spacing: 2px;
+    }
     @media (max-width: 600px) {
       #text-overlay { left: 18px; top: 11%; font-size: 30px; letter-spacing: 4px; }
       #hint { left: 16px; bottom: 16px; font-size: 12.5px; line-height: 1.6; max-width: 64vw; }
@@ -159,6 +184,7 @@
   <div id="text-overlay">小猪出品</div>
   <div id="hint">
     🖐️ 张开手掌 → 星云散开，照片浮现<br>
+    🤏 拇指食指轻触 → 翻看照片<br>
     ✊ 握拳 → 粒子重新聚集成圣诞树<br>
     （需允许摄像头权限）
   </div>
@@ -173,6 +199,10 @@
   <div id="photo-bar">
     <div id="photo-strip"></div>
     <button id="photo-add-btn">＋ 添加图片</button>
+  </div>
+  <div id="viewer">
+    <img id="viewer-img" alt="照片">
+    <div id="viewer-count"></div>
   </div>
   <canvas id="main"></canvas>
 
@@ -192,6 +222,9 @@
     const photoInput = document.getElementById('photo-input');
     const photoAddBtn = document.getElementById('photo-add-btn');
     const photoStrip = document.getElementById('photo-strip');
+    const viewer = document.getElementById('viewer');
+    const viewerImg = document.getElementById('viewer-img');
+    const viewerCount = document.getElementById('viewer-count');
 
     let WIDTH, HEIGHT;
     function resize() {
@@ -442,6 +475,13 @@
       return 'other';
     }
 
+    // 捏合：拇指尖(4)与食指尖(8)距离相对手掌尺寸足够近；中指、无名指仍张开才判定
+    function isPinch(lm) {
+      const size = Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y) || 1;
+      const d = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+      return d / size < 0.35;
+    }
+
     // 资源源：CDN 优先（香港边缘，国内相对快），本地 GitHub Pages 兜底
     const ASSET_SOURCES = [
       {
@@ -585,21 +625,30 @@
           const gesture = detectGesture(lm);
           const palmX = lm[9].x;
 
-          if (gesture === 'fist') {
+          // 捏合：拇指食指轻触，中指、无名指仍张开才算
+          const pinch = isPinch(lm)
+            && isFingerExtended(lm, 12, 10)
+            && isFingerExtended(lm, 16, 14);
+          if (pinch && !wasPinch) handlePinch();
+          wasPinch = pinch;
+
+          if (gesture === 'fist' && !pinch) {
+            hideViewer();
             targetForm = 1.0;
             autoRotate = true;
             handRotateSpeed = 0;
             statusEl.textContent = '✊ 握拳 · 聚集成树';
-          } else if (gesture === 'open') {
+          } else if (gesture === 'open' || pinch) {
             targetForm = 0.0;
             autoRotate = false;
             const centered = (0.5 - palmX) * 2;
             handRotateSpeed = centered * 0.035;
-            statusEl.textContent = '🖐️ 张开 · 散开星云 · 左右移动旋转';
+            if (!pinch) statusEl.textContent = '🖐️ 张开 · 散开星云 · 左右移动旋转';
           } else {
             statusEl.textContent = '检测到手 · 握拳或张开试试';
           }
         } else {
+          wasPinch = false;
           targetForm = 1.0;
           autoRotate = true;
           handRotateSpeed = 0;
@@ -612,6 +661,35 @@
     // ================== 相册图片（张开手掌 · 星云态时浮现） ==================
     let photos = [];
     let idb = null;
+    let viewerOn = false;
+    let viewerIndex = 0;
+    let wasPinch = false;
+
+    function syncViewer() {
+      const ph = photos[viewerIndex];
+      if (!ph) { hideViewer(); return; }
+      viewerImg.src = ph.url;
+      viewerCount.textContent = `${viewerIndex + 1} / ${photos.length}`;
+      viewer.style.display = 'flex';
+    }
+    function hideViewer() {
+      viewerOn = false;
+      viewer.style.display = 'none';
+    }
+    function handlePinch() {
+      if (!photos.length) {
+        statusEl.textContent = '📷 相册为空，先添加图片';
+        return;
+      }
+      if (!viewerOn) {
+        viewerOn = true;
+        viewerIndex = 0;
+      } else {
+        viewerIndex = (viewerIndex + 1) % photos.length;
+      }
+      syncViewer();
+      statusEl.textContent = `📷 查看照片 ${viewerIndex + 1}/${photos.length} · 再轻触看下一张`;
+    }
 
     // ---- IndexedDB 持久化（不可用时仅保留在本次会话内存） ----
     const DB_NAME = 'xmas-photos-v1', STORE = 'photos';
@@ -687,6 +765,9 @@
       const ph = photos[idx];
       URL.revokeObjectURL(ph.url);
       photos.splice(idx, 1);
+      if (viewerIndex >= photos.length) viewerIndex = photos.length - 1;
+      if (viewerIndex < 0) hideViewer();
+      else if (viewerOn) syncViewer();
       renderStrip();
       try { await idbDel(id); }
       catch (e) { console.warn('删除照片失败：', e); }
